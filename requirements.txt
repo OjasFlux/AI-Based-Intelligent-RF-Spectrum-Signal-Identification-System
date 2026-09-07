@@ -2,10 +2,8 @@ numpy
 scipy
 scikit-learn
 matplotlib
-tensorflow
+tensorflow==2.20.0
 keras
-jupyter
-notebook
 streamlit
 pandas
 h5py
