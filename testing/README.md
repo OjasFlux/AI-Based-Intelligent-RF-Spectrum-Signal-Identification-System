@@ -1,6 +1,6 @@
 # Testing
 
-The `testing/` directory contains the single-signal prediction and inference functionality of the RF modulation classification system.
+Thhe `testing/` directory contains the single-signal prediction and inference functionality of the RF modulation classification system.
 
 This module represents the stage where a trained CNN receives an IQ signal and produces a predicted modulation class with a confidence score.
 
