@@ -1,132 +1,660 @@
+import hashlib
+import io
 import os
 import time
 from datetime import datetime
+
+import matplotlib.pyplot as plt
 import numpy as np
 import streamlit as st
-import matplotlib.pyplot as plt
 
-st.set_page_config(page_title="AI Based RF Spectrum Signal Identification System", page_icon="📡", layout="wide", initial_sidebar_state="collapsed")
+# ============================================================
+# RF Signal Intelligence — custom I/Q upload inference
+# Built around the existing trained model; no retraining required.
+# ============================================================
+st.set_page_config(
+    page_title="RF Signal Intelligence",
+    page_icon="📡",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-DATA = os.path.join(ROOT, "data", "processed")
+DATA_DIR = os.path.join(ROOT, "data", "processed")
 MODEL_CANDIDATES = [
     os.path.join(ROOT, "saved_models", "best_improved_cnn_classifier.keras"),
+    os.path.join(ROOT, "models", "best_improved_cnn_classifier.keras"),
+    os.path.join(ROOT, "models", "final_cnn_modulation_classifier.keras"),
     os.path.join(ROOT, "models", "best_cnn_modulation_classifier.keras"),
     os.path.join(ROOT, "models", "cnn_modulation_classifier.keras"),
 ]
 
-st.markdown("""
+# ---------- Styling ----------
+st.markdown(
+    """
 <style>
-.stApp{background:#050d12;color:#e8eef2}.block-container{max-width:1600px;padding:.25rem .55rem .35rem}.main .block-container{padding-top:.2rem}
-#MainMenu,header,footer{visibility:hidden}.dashboard-title{text-align:center;font-size:29px;font-weight:800;margin:4px 0 8px;color:#f3f5f6}
-.panel{background:linear-gradient(145deg,#0a171e,#081219);border:1px solid #075a75;border-radius:5px;padding:7px;margin-bottom:8px;box-shadow:inset 0 0 18px #00a7d00b}
-.panel-title{text-align:center;color:#00d9ff;font-weight:800;font-size:17px;margin:0 0 7px}.box{background:#0e1c24;border:1px solid #1b3945;border-radius:4px;padding:7px;margin:4px 0}.row{display:flex;justify-content:space-between;margin:7px 0;font-size:14px}.val{color:#edf2f4}.green{color:#50ed2b}.prediction{text-align:center;color:#50ed2b;font-size:31px;font-weight:800}.label{text-align:center;font-size:13px}.confidence{text-align:center;color:#50ed2b;font-size:31px;font-weight:800}.prob{display:grid;grid-template-columns:50px 1fr 55px;gap:5px;align-items:center;margin:4px 0;font-size:12px}.pname{color:#4deb2c}.track{height:7px;background:#1d343e}.fill{height:100%;background:#52d933}.pct{text-align:right}.recent{display:grid;grid-template-columns:65px 1fr 55px;gap:5px;margin:6px 0;font-size:12px}.rmod{color:#50ed2b;font-weight:600}.logs{background:#081820;border:1px solid #193944;border-radius:3px;padding:7px;min-height:70px;font:12px/1.45 Consolas,monospace;color:#e4e9eb}
-div[data-testid="column"]{padding-left:4px;padding-right:4px}div[data-testid="stButton"]>button{width:100%;background:linear-gradient(#e91a18,#b80808);color:#fff;border:1px solid #ff4037;border-radius:3px;font-weight:800;min-height:38px}
-.stSelectbox>div>div,.stNumberInput>div>div>input{background:#101c23;color:#fff;border-color:#304650}
+:root { color-scheme: dark; }
+.stApp {
+    background: radial-gradient(ellipse at 50% -20%, #142a35 0%, #09131a 48%, #060c11 100%);
+    color: #eaf2f6;
+}
+.block-container { max-width: 1580px; padding: 1rem 1.35rem 1.5rem; }
+#MainMenu, footer, header { visibility: hidden; }
+[data-testid="stToolbar"] { visibility: hidden; height: 0; }
+h1,h2,h3,p,span,label { letter-spacing: .1px; }
+.hero {
+    display:flex; align-items:center; justify-content:space-between; gap:18px;
+    padding: 17px 20px; margin: 0 0 14px;
+    background: linear-gradient(110deg, rgba(14,36,47,.98), rgba(8,19,27,.95));
+    border: 1px solid #214858; border-radius: 15px;
+    box-shadow: 0 12px 34px rgba(0,0,0,.18);
+}
+.hero-title { font-size: clamp(20px, 2.2vw, 30px); font-weight: 800; line-height:1.15; color:#f4f8fa; }
+.hero-sub { color:#9eb4bf; font-size:13px; margin-top:7px; }
+.eyebrow { color:#39d9f3; font-size:11px; font-weight:800; letter-spacing:1.7px; margin-bottom:7px; }
+.pill {
+    display:inline-block; padding:7px 11px; border-radius:99px;
+    background:#10372f; color:#71f0b1; border:1px solid #1d6c57;
+    font-size:12px; font-weight:700; white-space:nowrap;
+}
+.section-card {
+    background: linear-gradient(145deg, rgba(13,28,37,.97), rgba(9,19,26,.98));
+    border:1px solid #1d3a48; border-radius:13px;
+    padding:15px 16px 11px; margin-bottom:13px;
+    box-shadow: 0 8px 22px rgba(0,0,0,.12);
+}
+.section-head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; }
+.section-title { font-size:15px; font-weight:800; color:#dceaf0; }
+.section-kicker { color:#58d9ee; font-size:10px; letter-spacing:1.2px; font-weight:800; }
+.muted { color:#8fa7b2; font-size:12px; }
+.metric {
+    background:#0d202a; border:1px solid #1b3d4b; border-radius:11px;
+    padding:13px 14px; min-height:88px;
+}
+.metric-label { color:#8faab6; font-size:11px; text-transform:uppercase; letter-spacing:1px; }
+.metric-value { color:#f1f7f9; font-size:23px; font-weight:800; margin-top:7px; line-height:1.1; }
+.metric-note { color:#82a0ac; font-size:11px; margin-top:5px; }
+.result-card {
+    background: linear-gradient(135deg, #10352e, #0c2424);
+    border:1px solid #23745c; border-radius:13px; padding:18px 20px;
+}
+.result-label { color:#9de8c8; text-transform:uppercase; letter-spacing:1.5px; font-size:11px; font-weight:800; }
+.result-class { color:#6bf0a0; font-size:clamp(30px,3vw,42px); font-weight:900; line-height:1.1; margin:7px 0; }
+.result-sub { color:#c2e9d9; font-size:12px; }
+.bar-row { display:grid; grid-template-columns:70px 1fr 58px; gap:9px; align-items:center; margin:10px 0; font-size:12px; }
+.bar-name { color:#c5d9e1; font-weight:600; }
+.bar-track { height:7px; border-radius:99px; background:#1b343e; overflow:hidden; }
+.bar-fill { height:100%; border-radius:99px; background:linear-gradient(90deg,#16b8d4,#69e99b); }
+.bar-pct { color:#d8e8ed; text-align:right; font-variant-numeric:tabular-nums; }
+.step { display:flex; gap:12px; align-items:flex-start; padding:10px 0; border-bottom:1px solid #1b333d; }
+.step:last-child { border-bottom:none; }
+.step-num { display:flex; align-items:center; justify-content:center; width:26px; height:26px; flex:0 0 26px; border-radius:8px; background:#123846; color:#6fe6f7; font-size:12px; font-weight:800; }
+.step-name { color:#e6f0f4; font-size:13px; font-weight:700; }
+.step-desc { color:#8fa8b3; font-size:11px; margin-top:3px; }
+.small-note { color:#8ea5af; font-size:11px; line-height:1.45; }
+div[data-testid="stSelectbox"] > div > div,
+div[data-testid="stNumberInput"] input {
+    background:#0d202a; color:#edf6f9; border-color:#2a4a58;
+}
+div[data-testid="stButton"] > button {
+    background:#103d4b; color:#eafaff; border:1px solid #26748a;
+    border-radius:9px; font-weight:700; min-height:40px;
+}
+div[data-testid="stButton"] > button:hover { background:#15566a; color:white; border-color:#36b7d4; }
+div[data-testid="stExpander"] { border:1px solid #1d3a48; border-radius:10px; background:#0a171e; }
+[data-testid="stPlotlyChart"], [data-testid="stImage"] { border-radius:8px; }
+hr { border-color:#1c3945; }
 </style>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
+
+# ---------- Model and class metadata ----------
 @st.cache_resource(show_spinner=False)
-def get_model():
+def load_model():
     import tensorflow as tf
     tf.get_logger().setLevel("ERROR")
-    for p in MODEL_CANDIDATES:
-        if os.path.exists(p): return tf.keras.models.load_model(p), p
+    for path in MODEL_CANDIDATES:
+        if os.path.isfile(path):
+            model = tf.keras.models.load_model(path, compile=False)
+            return model, path
     return None, None
 
+
 @st.cache_data(show_spinner=False)
-def get_data():
-    files=["X_test.npy","y_test.npy","snr_test.npy","modulation_classes.npy"]
-    if not all(os.path.exists(os.path.join(DATA,f)) for f in files): return None
-    return tuple(np.load(os.path.join(DATA,f),allow_pickle=True) for f in files)
+def load_classes():
+    path = os.path.join(DATA_DIR, "modulation_classes.npy")
+    if not os.path.isfile(path):
+        return None
+    classes = np.load(path, allow_pickle=False)
+    return np.asarray(classes).astype(str)
 
-def iq_parts(x):
-    x=np.asarray(x)
-    if x.ndim!=2: raise ValueError(f"Unsupported signal shape: {x.shape}")
-    if x.shape[0]==2: i,q=x[0],x[1]
-    elif x.shape[1]==2: i,q=x[:,0],x[:,1]
-    else: raise ValueError(f"Expected (2,N) or (N,2), got {x.shape}")
-    return i.astype(np.float32),q.astype(np.float32),i.astype(np.float32)+1j*q.astype(np.float32)
 
-def make_input(sig,model):
-    s=model.input_shape[0] if isinstance(model.input_shape,list) else model.input_shape
-    i,q=np.real(sig).astype(np.float32),np.imag(sig).astype(np.float32)
-    if len(s)==4:
-        a=np.stack([i,q],axis=0 if s[1]==2 else 1)[None,...,None]
-    elif len(s)==3:
-        a=np.stack([i,q],axis=0 if s[1]==2 else 1)[None,...]
-    else: a=sig[None,...]
-    return a
+def extract_iq_array(array):
+    """Convert supported user files into separate 1-D I and Q arrays."""
+    arr = np.asarray(array)
+    if np.iscomplexobj(arr):
+        arr = np.asarray(arr)
+        if arr.ndim != 1:
+            raise ValueError("Complex I/Q input must be a one-dimensional array of at least 128 samples.")
+        i = np.real(arr).astype(np.float32)
+        q = np.imag(arr).astype(np.float32)
+    else:
+        arr = np.asarray(arr, dtype=np.float32)
+        if arr.ndim != 2:
+            raise ValueError(
+                "Expected a 2-D real array shaped (2, N) or (N, 2), "
+                "or a 1-D complex array containing N samples, where N >= 128."
+            )
+        if arr.shape[1] == 2 and arr.shape[0] >= 128:
+            i, q = arr[:, 0], arr[:, 1]
+        elif arr.shape[0] == 2 and arr.shape[1] >= 128:
+            i, q = arr[0], arr[1]
+        else:
+            raise ValueError(
+                f"Received shape {arr.shape}. Provide I/Q data shaped (2, N) or (N, 2), "
+                "with N >= 128."
+            )
+        i = np.asarray(i, dtype=np.float32)
+        q = np.asarray(q, dtype=np.float32)
 
-def predict(sig,model,classes):
-    t=time.perf_counter(); out=model.predict(make_input(sig,model),verbose=0)[0]
-    out=np.asarray(out,dtype=np.float32)
-    if out.min()<0 or out.max()>1 or not np.isclose(out.sum(),1,atol=1e-3):
-        e=np.exp(out-out.max());out=e/e.sum()
-    return str(classes[int(out.argmax())]),float(out.max()),out,(time.perf_counter()-t)*1000
+    if len(i) < 128 or len(q) < 128:
+        raise ValueError(
+            f"Received {len(i)} samples. The trained model needs a window of 128 time samples; "
+            "upload at least 128 I/Q pairs."
+        )
+    if not np.all(np.isfinite(i)) or not np.all(np.isfinite(q)):
+        raise ValueError("The uploaded signal contains NaN or infinite values.")
+    if not np.any(np.abs(i) + np.abs(q) > 0):
+        raise ValueError("The uploaded I/Q signal is all zeros.")
+    return i, q
 
-def time_fig(i,q):
-    n=min(500,len(i));fig,ax=plt.subplots(figsize=(7,2.65));t=np.linspace(0,5,n)
-    ax.plot(t,i[:n],lw=.8,label="I (In-phase)");ax.plot(t,q[:n],lw=.8,label="Q (Quadrature)")
-    ax.set(xlim=(0,5),ylim=(-1.05,1.05),xlabel="Time (ms)",ylabel="Amplitude");ax.grid(alpha=.18);ax.legend(fontsize=8);fig.tight_layout();return fig
 
-def fft_fig(sig,fs,fc):
-    n=len(sig);w=np.hanning(n);z=np.fft.fftshift(np.fft.fft(sig*w));f=np.fft.fftshift(np.fft.fftfreq(n,1/fs));p=20*np.log10(np.maximum(abs(z)/max(n,1),1e-10))
-    fig,ax=plt.subplots(figsize=(7,2.65));ax.plot((fc+f)/1e9,p,lw=.85);ax.set(xlim=((fc-fs/2)/1e9,(fc+fs/2)/1e9),ylim=(-100,0),xlabel="Frequency (GHz)",ylabel="Power (dB)");ax.grid(alpha=.18);fig.tight_layout();return fig
+def parse_uploaded_signal(uploaded_file):
+    """Supported formats: .npy array or .csv with two numeric I/Q columns; files may contain 128+ samples."""
+    suffix = os.path.splitext(uploaded_file.name)[1].lower()
+    raw = uploaded_file.getvalue()
 
-def spec_fig(sig,fs,fc):
-    from scipy import signal as ss
-    f,t,z=ss.stft(sig,fs=fs,nperseg=min(64,len(sig)),noverlap=min(48,max(0,len(sig)//2)),return_onesided=False)
-    f=np.fft.fftshift(f);z=np.fft.fftshift(z,axes=0);p=20*np.log10(np.maximum(abs(z),1e-10))
-    fig,ax=plt.subplots(figsize=(7,3.8));im=ax.pcolormesh(t,(fc+f)/1e9,p,shading="auto",cmap="viridis");ax.set(xlabel="Time (s)",ylabel="Frequency (GHz)");fig.colorbar(im,ax=ax,pad=.02).set_label("Power (dB)");fig.tight_layout();return fig
+    if suffix == ".npy":
+        try:
+            arr = np.load(io.BytesIO(raw), allow_pickle=False)
+        except Exception as exc:
+            raise ValueError(f"Could not read the NPY file: {exc}") from exc
+        return extract_iq_array(arr), f"NumPy array ({np.asarray(arr).shape})"
 
-def constellation(i,q):
-    n=min(1500,len(i));fig,ax=plt.subplots(figsize=(6.8,3.8));ax.scatter(i[:n],q[:n],s=6,alpha=.65);ax.set(xlim=(-1.6,1.6),ylim=(-1.6,1.6),xlabel="I",ylabel="Q");ax.grid(alpha=.2);ax.axhline(0,lw=.5,alpha=.3);ax.axvline(0,lw=.5,alpha=.3);fig.tight_layout();return fig
+    if suffix == ".csv":
+        try:
+            try:
+                # First try without a header.
+                arr = np.loadtxt(
+                    io.BytesIO(raw),
+                    delimiter=",",
+                    dtype=np.float32,
+                )
+            except ValueError:
+                # If a header exists, skip the first row.
+                arr = np.loadtxt(
+                    io.BytesIO(raw),
+                    delimiter=",",
+                    dtype=np.float32,
+                    skiprows=1,
+                )
 
-loaded=get_data();model,model_path=get_model()
-if loaded is None: st.error("Missing data/processed/X_test.npy, y_test.npy, snr_test.npy or modulation_classes.npy.");st.stop()
-if model is None: st.error("No CNN .keras model found in saved_models/ or models/. ");st.stop()
-X,y,snr,classes=loaded
-if "idx" not in st.session_state: st.session_state.idx=0
-if "recent" not in st.session_state: st.session_state.recent=[]
-if "logs" not in st.session_state: st.session_state.logs=[]
-idx=st.session_state.idx
+            if arr.ndim != 2 or arr.shape[1] < 2:
+                raise ValueError(
+                    f"Expected two columns (I,Q), got shape {arr.shape}"
+                )
 
-i,q,sig=iq_parts(X[idx]);prediction,conf,probs,inf_ms=predict(sig,model,classes);actual=str(classes[int(y[idx])]);snr_v=float(snr[idx])
-if st.session_state.get("last")!=idx:
-    now=datetime.now().strftime("%H:%M:%S");st.session_state.recent.insert(0,(now,prediction,conf*100));st.session_state.recent=st.session_state.recent[:5]
-    st.session_state.logs=[f"[{now}] Prediction: {prediction} ({conf*100:.2f}%)",f"[{now}] Inference completed.",f"[{now}] Spectrogram generated.",f"[{now}] Preprocessing completed.",f"[{now}] Signal acquired successfully."];st.session_state.last=idx
+            arr = arr[:, :2]
 
-FC=2.450e9;FS=2.4e6
-st.markdown('<div class="dashboard-title">AI BASED RF SPECTRUM SIGNAL IDENTIFICATION SYSTEM</div>',unsafe_allow_html=True)
-L,CL,CR,R=st.columns([1.05,2,2,1.05],gap="small")
-with L:
-    st.markdown('<div class="panel"><div class="panel-title">SYSTEM STATUS</div><div class="box">'+''.join([f'<div class="row"><span>{a}</span><span class="val {"green" if a=="Status" else ""}">{b}</span></div>' for a,b in [("SDR Device","Dataset"),("Center Frequency","2.450 GHz"),("Bandwidth","20 MHz"),("Sample Rate","2.4 MSPS"),("Gain","30 dB"),("Status","Acquiring"),("Time",datetime.now().strftime("%H:%M:%S"))]])+'</div></div>',unsafe_allow_html=True)
-    if st.button("STOP ACQUISITION"): st.info("Offline Dataset mode: acquisition control is a UI control only.")
-    st.markdown('<div class="panel"><div class="panel-title">PREDICTION RESULT</div><div class="box"><div class="label">MODULATION TYPE</div><div class="prediction">'+prediction+'</div></div><div class="box"><div class="label">CONFIDENCE SCORE</div><div class="confidence">'+f'{conf*100:.2f}%'+'</div></div><div class="box"><div class="label">PROBABILITY DISTRIBUTION</div>',unsafe_allow_html=True)
-    for j in np.argsort(probs)[::-1][:5]:
-        pct=float(probs[j]*100);name=str(classes[j]);st.markdown(f'<div class="prob"><span class="pname">{name}</span><span class="track"><span class="fill" style="display:block;width:{max(1,min(100,pct)):.2f}%"></span></span><span class="pct">{pct:.2f}%</span></div>',unsafe_allow_html=True)
-    st.markdown('</div></div></div>',unsafe_allow_html=True)
-with CL:
-    st.markdown('<div class="panel"><div class="panel-title">TIME DOMAIN SIGNAL</div>',unsafe_allow_html=True);st.pyplot(time_fig(i,q),use_container_width=True);plt.close("all");st.markdown('</div>',unsafe_allow_html=True)
-    st.markdown('<div class="panel"><div class="panel-title">SPECTROGRAM</div>',unsafe_allow_html=True);st.pyplot(spec_fig(sig,FS,FC),use_container_width=True);plt.close("all");st.markdown('</div>',unsafe_allow_html=True)
-with CR:
-    st.markdown('<div class="panel"><div class="panel-title">FREQUENCY SPECTRUM</div>',unsafe_allow_html=True);st.pyplot(fft_fig(sig,FS,FC),use_container_width=True);plt.close("all");st.markdown('</div>',unsafe_allow_html=True)
-    st.markdown('<div class="panel"><div class="panel-title">CONSTELLATION DIAGRAM</div>',unsafe_allow_html=True);st.pyplot(constellation(i,q),use_container_width=True);plt.close("all");st.markdown('</div>',unsafe_allow_html=True)
-with R:
-    st.markdown('<div class="panel"><div class="panel-title">ACQUISITION INFO</div><div class="box">'+''.join([f'<div class="row"><span>{a}</span><span class="val">{b}</span></div>' for a,b in [("Center Freq.","2.450 GHz"),("Bandwidth","20 MHz"),("Sample Rate","2.4 MSPS"),("Gain","30 dB"),("FFT Size","2048"),("Averaging","10"),("Packet Count","1523"),("Elapsed Time","00:02:35")]])+'</div></div>',unsafe_allow_html=True)
-    st.markdown('<div class="panel"><div class="panel-title">CLASSIFICATION INFO</div><div class="box">'+''.join([f'<div class="row"><span>{a}</span><span class="val">{b}</span></div>' for a,b in [("Model","CNN"),("Input Type","IQ Signal"),("Inference Time",f"{inf_ms:.1f} ms"),("Threshold","90 %"),("Device","CPU")]])+'</div></div>',unsafe_allow_html=True)
-    st.markdown('<div class="panel"><div class="panel-title">RECENT PREDICTIONS</div><div class="box">',unsafe_allow_html=True)
-    for tm,mod,pc in st.session_state.recent: st.markdown(f'<div class="recent"><span>{tm}</span><span class="rmod">{mod}</span><span>{pc:.2f}%</span></div>',unsafe_allow_html=True)
-    st.markdown('</div></div>',unsafe_allow_html=True)
+        except Exception as exc:
+            raise ValueError(
+                f"CSV parsing failed: {exc}. "
+                "Please provide two numeric columns: I,Q."
+            ) from exc
 
-# Small selector is kept below the main visualization grid so the screenshot layout remains intact.
-st.markdown('<div class="panel">',unsafe_allow_html=True)
-a,b,c=st.columns([1.2,1,4]);
-with a: new_idx=st.number_input("Dataset Sample",0,len(X)-1,int(idx),1)
-with b: st.metric("Actual Label",actual)
-with c: st.write(f"**SNR:** {snr_v:.0f} dB  |  **Sample:** {idx+1}/{len(X)}  |  **Model:** `{os.path.basename(model_path)}`")
-if int(new_idx)!=idx: st.session_state.idx=int(new_idx);st.rerun()
-st.markdown('</div>',unsafe_allow_html=True)
+        return extract_iq_array(arr), f"CSV table ({np.asarray(arr).shape})"
 
-st.markdown('<div class="panel"><div class="panel-title" style="text-align:left">SYSTEM LOGS</div><div class="logs">'+'<br>'.join(st.session_state.logs)+'</div></div>',unsafe_allow_html=True)
-st.markdown('<div style="display:flex;justify-content:space-between;color:#8b999f;font-size:11px;padding:2px 12px"><span>AI Based RF Spectrum Signal Identification System</span><span>Designed for RF Signal Analysis &nbsp;|&nbsp; Streamlit Dashboard &nbsp;|&nbsp; v1.0</span></div>',unsafe_allow_html=True)
+    raise ValueError("Unsupported file type. Upload a .npy or .csv file.")
+
+
+def normalize_iq_for_training(i, q):
+    """Match preprocessing notebook: divide I and Q by max sqrt(I^2 + Q^2)."""
+    magnitude = np.sqrt(i * i + q * q)
+    scale = float(np.max(magnitude))
+    if not np.isfinite(scale) or scale <= 0:
+        raise ValueError("Cannot normalize this signal: its peak magnitude is zero or invalid.")
+    return (i / scale).astype(np.float32), (q / scale).astype(np.float32), scale
+
+
+def prepare_model_input(i_norm, q_norm, model):
+    """Build a batch using the actual loaded model's declared input shape."""
+    shape = model.input_shape
+    if isinstance(shape, list):
+        if len(shape) != 1:
+            raise ValueError("This dashboard supports a single-input model only.")
+        shape = shape[0]
+
+    # The project's improved-CNN training notebook defines Input(shape=(128, 2)).
+    expected = tuple(shape[1:])
+    if expected == (128, 2):
+        sample = np.stack([i_norm, q_norm], axis=-1)  # (128, 2), time x channels
+    elif expected == (2, 128, 1):
+        # Compatibility for the project's earlier Conv2D model only.
+        sample = np.stack([i_norm, q_norm], axis=0)[..., np.newaxis]
+    elif expected == (2, 128):
+        sample = np.stack([i_norm, q_norm], axis=0)
+    else:
+        raise ValueError(
+            f"Loaded model expects input shape {shape}; this upload adapter only supports "
+            "(None, 128, 2), (None, 2, 128, 1), or (None, 2, 128). "
+            "No automatic reshaping was attempted."
+        )
+    return np.expand_dims(sample, axis=0).astype(np.float32)
+
+
+def run_prediction(i_norm, q_norm, model, classes):
+    expected_outputs = model.output_shape[-1]
+    if expected_outputs != len(classes):
+        raise ValueError(
+            f"Model has {expected_outputs} output classes but modulation_classes.npy "
+            f"contains {len(classes)} labels. Please use the matching class-label file."
+        )
+    model_input = prepare_model_input(i_norm, q_norm, model)
+    started = time.perf_counter()
+    raw = np.asarray(model.predict(model_input, verbose=0)[0], dtype=np.float64)
+    elapsed_ms = (time.perf_counter() - started) * 1000
+    if raw.ndim != 1 or len(raw) != len(classes) or not np.all(np.isfinite(raw)):
+        raise ValueError("The model returned invalid class scores.")
+    # The trained model uses a softmax output. Normalize defensively only if needed.
+    if np.any(raw < 0) or np.any(raw > 1) or not np.isclose(raw.sum(), 1.0, atol=1e-3):
+        shifted = raw - np.max(raw)
+        exp_scores = np.exp(shifted)
+        raw = exp_scores / np.sum(exp_scores)
+    best = int(np.argmax(raw))
+    return str(classes[best]), float(raw[best]), raw.astype(np.float32), elapsed_ms, model_input.shape
+
+
+def apply_plot_style(ax):
+    ax.set_facecolor("#0b1a22")
+    ax.tick_params(colors="#9eb4bf", labelsize=8)
+    ax.xaxis.label.set_color("#9eb4bf")
+    ax.yaxis.label.set_color("#9eb4bf")
+    ax.title.set_color("#e8f3f7")
+    for spine in ax.spines.values():
+        spine.set_color("#284652")
+    ax.grid(True, color="#29424c", alpha=.45, linewidth=.55)
+
+
+def plot_iq(i, q, title, samples=300):
+    n = min(samples, len(i))
+    fig, ax = plt.subplots(figsize=(7.2, 2.55), dpi=110)
+    fig.patch.set_facecolor("#0b1a22")
+    ax.plot(np.arange(n), i[:n], lw=1.0, color="#37d5f2", label="I — In-phase")
+    ax.plot(np.arange(n), q[:n], lw=1.0, color="#7ce59a", label="Q — Quadrature")
+    ax.set_title(title, fontsize=10, pad=9)
+    ax.set_xlabel("Sample index", fontsize=8)
+    ax.set_ylabel("Amplitude", fontsize=8)
+    apply_plot_style(ax)
+    ax.legend(loc="upper right", frameon=False, fontsize=8, labelcolor="#d7e7ed")
+    fig.tight_layout(pad=1.3)
+    return fig
+
+
+def plot_spectrogram(signal, sample_rate=2.4e6):
+    from scipy.signal import stft
+    f, t, z = stft(
+        signal,
+        fs=sample_rate,
+        nperseg=min(64, len(signal)),
+        noverlap=min(48, max(0, len(signal) // 2)),
+        return_onesided=False,
+    )
+    f = np.fft.fftshift(f)
+    z = np.fft.fftshift(z, axes=0)
+    power = 20 * np.log10(np.maximum(np.abs(z), 1e-10))
+    fig, ax = plt.subplots(figsize=(7.2, 2.9), dpi=110)
+    fig.patch.set_facecolor("#0b1a22")
+    mesh = ax.pcolormesh(t * 1e3, f / 1e6, power, shading="auto", cmap="viridis")
+    ax.set_title("Time–frequency view", fontsize=10, pad=9)
+    ax.set_xlabel("Time (ms)", fontsize=8)
+    ax.set_ylabel("Baseband frequency (MHz)", fontsize=8)
+    apply_plot_style(ax)
+    cb = fig.colorbar(mesh, ax=ax, pad=.02, fraction=.035)
+    cb.ax.tick_params(colors="#9eb4bf", labelsize=7)
+    cb.set_label("Relative power (dB)", color="#9eb4bf", fontsize=8)
+    fig.tight_layout(pad=1.2)
+    return fig
+
+
+def plot_spectrum(signal, sample_rate=2.4e6):
+    n = len(signal)
+    window = np.hanning(n)
+    fft = np.fft.fftshift(np.fft.fft(signal * window))
+    freq = np.fft.fftshift(np.fft.fftfreq(n, d=1 / sample_rate))
+    power = 20 * np.log10(np.maximum(np.abs(fft) / max(n, 1), 1e-10))
+    fig, ax = plt.subplots(figsize=(7.2, 2.5), dpi=110)
+    fig.patch.set_facecolor("#0b1a22")
+    ax.plot(freq / 1e6, power, color="#f4c95d", lw=1.05)
+    ax.set_title("Frequency spectrum (FFT)", fontsize=10, pad=9)
+    ax.set_xlabel("Baseband frequency (MHz)", fontsize=8)
+    ax.set_ylabel("Relative magnitude (dB)", fontsize=8)
+    apply_plot_style(ax)
+    fig.tight_layout(pad=1.2)
+    return fig
+
+
+def plot_constellation(i, q):
+    n = min(1200, len(i))
+    fig, ax = plt.subplots(figsize=(7.2, 2.5), dpi=110)
+    fig.patch.set_facecolor("#0b1a22")
+    ax.scatter(i[:n], q[:n], s=8, alpha=.7, color="#6fe5a0", edgecolors="none")
+    ax.set_title("I/Q constellation", fontsize=10, pad=9)
+    ax.set_xlabel("I", fontsize=8)
+    ax.set_ylabel("Q", fontsize=8)
+    ax.set_xlim(-1.6, 1.6)
+    ax.set_ylim(-1.6, 1.6)
+    apply_plot_style(ax)
+    fig.tight_layout(pad=1.2)
+    return fig
+
+
+# ---------- Load the existing trained model and label mapping ----------
+try:
+    model, model_path = load_model()
+except Exception as exc:
+    model, model_path = None, None
+    st.error(f"Could not load the trained model: {exc}")
+
+try:
+    classes = load_classes()
+except Exception as exc:
+    classes = None
+    st.error(f"Could not load modulation class labels: {exc}")
+
+if model is None:
+    st.error(
+        "No compatible trained model was found. Expected one of: "
+        "`saved_models/best_improved_cnn_classifier.keras`, "
+        "`models/best_improved_cnn_classifier.keras`, or the existing CNN model files in `models/`."
+    )
+    st.stop()
+
+if classes is None:
+    st.error(
+        "The file `data/processed/modulation_classes.npy` is required to map model output indexes "
+        "to modulation names. Restore this file from your project's preprocessing step."
+    )
+    st.stop()
+
+# Check the trained model and label mapping before accepting any upload.
+model_output_count = model.output_shape[-1]
+if model_output_count != len(classes):
+    st.error(
+        f"Model output count ({model_output_count}) does not match the number of class labels "
+        f"({len(classes)}). Use the class mapping saved with this exact model."
+    )
+    st.stop()
+
+# ---------- Header ----------
+st.markdown(
+    """
+    <div class="hero">
+      <div>
+        <div class="eyebrow">SIGNAL INTELLIGENCE • MODULATION CLASSIFICATION</div>
+        <div class="hero-title">AI-Based RF Spectrum Signal Identification</div>
+        <div class="hero-sub">Upload an I/Q signal, inspect preprocessing, and identify its likely modulation using the existing trained CNN.</div>
+      </div>
+      <div class="pill">● USER-SUPPLIED SIGNAL</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+# ---------- RF Signal Input Center ----------
+st.markdown(
+    '<div class="section-card"><div class="section-head"><div><div class="section-kicker">01 / INPUT SOURCE</div><div class="section-title">RF Signal Input Center</div></div><span class="pill">CUSTOM I/Q UPLOAD</span></div><div class="small-note">Upload at least 128 complex samples represented as I/Q pairs. Choose a 128-sample window from longer files. The dashboard validates the format and uses the model’s actual input shape; it does not resample or guess channel order.</div>',
+    unsafe_allow_html=True,
+)
+
+uploaded_file = st.file_uploader(
+    "Upload I/Q samples",
+    type=["npy", "csv"],
+    help=(
+        "Accepted: .npy with shape (2, N) or (N, 2), or a 1-D complex array; "
+        ".csv with N rows and two numeric columns (I,Q). N must be at least 128. "
+        "Choose a 128-sample window below."
+    ),
+    key="iq_upload",
+)
+sample_rate_mhz = st.number_input(
+    "Sample rate (MHz) — for plot axes only",
+    min_value=0.001,
+    max_value=10000.0,
+    value=2.4,
+    step=0.1,
+    help="This value changes plot frequency/time axes only; it does not resample the signal or affect CNN classification.",
+)
+st.markdown("</div>", unsafe_allow_html=True)
+
+# Clear previous prediction when the user changes the file.
+upload_signature = None
+if uploaded_file is not None:
+    uploaded_bytes = uploaded_file.getvalue()
+    upload_signature = (
+        uploaded_file.name,
+        len(uploaded_bytes),
+        hashlib.sha256(uploaded_bytes).hexdigest(),
+    )
+if st.session_state.get("upload_signature") != upload_signature:
+    st.session_state.upload_signature = upload_signature
+    st.session_state.pop("upload_result", None)
+
+if uploaded_file is None:
+    st.info(
+        "Upload a supported I/Q file to begin. The classifier cannot infer modulation from an audio file, "
+        "an RF recording without I/Q samples, or a spectrogram image."
+    )
+    st.markdown("### Preparing a compatible input file")
+    with st.expander("CSV format example"):
+        st.code("I,Q\n0.12,-0.08\n0.21,0.04\n...\n# at least 128 numeric rows", language="text")
+        st.caption("Provide at least 128 numeric rows. The ellipsis above is explanatory, not literal file content; longer files can be windowed.")
+    with st.expander("NumPy format example"):
+        st.code(
+            "import numpy as np\n\n# i and q must each contain at least 128 samples\ni = np.asarray(i, dtype=np.float32)\nq = np.asarray(q, dtype=np.float32)\niq = np.stack([i, q], axis=0)  # shape (2, 128)\nnp.save('my_iq_signal.npy', iq)",
+            language="python",
+        )
+    st.stop()
+
+try:
+    (i_all, q_all), file_description = parse_uploaded_signal(uploaded_file)
+except Exception as exc:
+    st.error(f"Input validation failed: {exc}")
+    st.stop()
+
+max_window_start = len(i_all) - 128
+if max_window_start > 0:
+    window_start = st.slider(
+        "Select 128-sample window start",
+        min_value=0,
+        max_value=max_window_start,
+        value=0,
+        step=1,
+        help="The model was trained on 128 time samples. Choose which part of your longer recording to classify.",
+    )
+else:
+    window_start = 0
+    st.caption("This file contains exactly one model-sized window: 128 I/Q pairs.")
+
+i_raw = np.asarray(i_all[window_start:window_start + 128], dtype=np.float32)
+q_raw = np.asarray(q_all[window_start:window_start + 128], dtype=np.float32)
+i_norm, q_norm, normalization_peak = normalize_iq_for_training(i_raw, q_raw)
+classification_signature = (upload_signature, int(window_start))
+
+if st.button("Classify uploaded signal", type="primary", use_container_width=False):
+    try:
+        result = run_prediction(i_norm, q_norm, model, classes)
+        st.session_state.upload_result = {
+            "filename": uploaded_file.name,
+            "signature": classification_signature,
+            "window_start": int(window_start),
+            "prediction": result[0],
+            "confidence": result[1],
+            "probabilities": result[2],
+            "inference_ms": result[3],
+            "model_input_shape": tuple(result[4]),
+            "normalized_i": i_norm.copy(),
+            "normalized_q": q_norm.copy(),
+            "raw_i": i_raw.copy(),
+            "raw_q": q_raw.copy(),
+            "scale": normalization_peak,
+            "file_description": file_description,
+            "sample_rate_hz": float(sample_rate_mhz) * 1e6,
+            "timestamp": datetime.now().strftime("%H:%M:%S"),
+        }
+    except Exception as exc:
+        st.error(f"Classification failed: {exc}")
+
+result = st.session_state.get("upload_result")
+if result is None or result.get("signature") != classification_signature:
+    st.warning("Input validated. Click **Classify uploaded signal** to run the trained CNN.")
+    st.markdown("#### Uploaded input waveform")
+    st.pyplot(plot_iq(i_raw, q_raw, "Uploaded I/Q waveform before normalization"), use_container_width=True)
+    plt.close("all")
+    st.stop()
+
+# Use the stored result so a slider rerun does not force another prediction.
+prediction = result["prediction"]
+confidence = result["confidence"]
+probabilities = result["probabilities"]
+inference_ms = result["inference_ms"]
+i_raw = result["raw_i"]
+q_raw = result["raw_q"]
+i_norm = result["normalized_i"]
+q_norm = result["normalized_q"]
+normalized_signal = i_norm + 1j * q_norm
+sample_rate_hz = float(sample_rate_mhz) * 1e6
+
+# ---------- Summary metrics ----------
+m1, m2, m3, m4 = st.columns(4, gap="small")
+for col, label, value, note in [
+    (m1, "PREDICTED MODULATION", prediction, "Highest model score"),
+    (m2, "MODEL SCORE", f"{confidence * 100:.2f}%", "Not a calibrated guarantee"),
+    (m3, "INFERENCE TIME", f"{inference_ms:.1f} ms", "Single uploaded sample"),
+    (m4, "INPUT LENGTH", f"{len(i_raw)} IQ pairs", "128 time steps expected"),
+]:
+    with col:
+        st.markdown(
+            f'<div class="metric"><div class="metric-label">{label}</div><div class="metric-value">{value}</div><div class="metric-note">{note}</div></div>',
+            unsafe_allow_html=True,
+        )
+
+st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
+
+# ---------- Primary workflow: uploaded -> normalized -> prediction ----------
+input_col, processed_col = st.columns([1, 1], gap="medium")
+with input_col:
+    st.markdown(
+        '<div class="section-card"><div class="section-head"><div><div class="section-kicker">02 / UPLOADED INPUT</div><div class="section-title">User-provided I/Q waveform</div></div><span class="pill">UPLOAD</span></div><div class="small-note">These values come from the file you supplied. No dataset index is selected automatically.</div>',
+        unsafe_allow_html=True,
+    )
+    st.pyplot(plot_iq(i_raw, q_raw, "Uploaded I/Q waveform", samples=128), use_container_width=True)
+    plt.close("all")
+    st.markdown(
+        f'<div class="small-note">File: <b>{result["filename"]}</b> · Format: <b>{result["file_description"]}</b></div></div>',
+        unsafe_allow_html=True,
+    )
+
+with processed_col:
+    st.markdown(
+        '<div class="section-card"><div class="section-head"><div><div class="section-kicker">03 / PREPROCESSING</div><div class="section-title">Normalized model input</div></div><span class="pill">CNN INPUT</span></div><div class="small-note">Matches the project preprocessing notebook: divide both I and Q by the peak magnitude, then arrange as time steps × channels.</div>',
+        unsafe_allow_html=True,
+    )
+    st.pyplot(plot_iq(i_norm, q_norm, "Peak-normalized I/Q waveform", samples=128), use_container_width=True)
+    plt.close("all")
+    st.markdown(
+        f'<div class="small-note">Peak magnitude before normalization: <b>{normalization_peak:.6g}</b> · Model tensor: <b>{result["model_input_shape"]}</b></div></div>',
+        unsafe_allow_html=True,
+    )
+
+# ---------- Signal analysis ----------
+st.markdown(
+    '<div class="section-card"><div class="section-head"><div><div class="section-kicker">04 / SIGNAL ANALYSIS</div><div class="section-title">Analysis of the uploaded signal</div></div><div class="muted">Plots are based on the normalized uploaded IQ data</div></div>',
+    unsafe_allow_html=True,
+)
+tab_spec, tab_fft, tab_constellation, tab_probs = st.tabs(
+    ["Spectrogram", "Frequency spectrum", "Constellation", "Class probabilities"]
+)
+with tab_spec:
+    st.caption("Time-frequency view of the normalized user-supplied I/Q signal.")
+    st.pyplot(plot_spectrogram(normalized_signal, sample_rate=sample_rate_hz), use_container_width=True)
+    plt.close("all")
+with tab_fft:
+    st.caption("FFT magnitude. Frequency-axis values depend on the sample rate you entered; this metadata is not inferred from the file.")
+    st.pyplot(plot_spectrum(normalized_signal, sample_rate=sample_rate_hz), use_container_width=True)
+    plt.close("all")
+with tab_constellation:
+    st.caption("I/Q scatter plot of the uploaded signal. It is not a demodulated symbol decision plot.")
+    st.pyplot(plot_constellation(i_norm, q_norm), use_container_width=True)
+    plt.close("all")
+with tab_probs:
+    st.caption("Model output scores for all modulation classes. These scores may not be calibrated probabilities.")
+    for class_idx in np.argsort(probabilities)[::-1]:
+        pct = float(probabilities[class_idx] * 100)
+        st.markdown(
+            f'<div class="bar-row"><div class="bar-name">{str(classes[class_idx])}</div><div class="bar-track"><div class="bar-fill" style="width:{max(0, min(100, pct)):.2f}%"></div></div><div class="bar-pct">{pct:.2f}%</div></div>',
+            unsafe_allow_html=True,
+        )
+st.markdown("</div>", unsafe_allow_html=True)
+
+# ---------- Explainable pipeline and technical details ----------
+bottom_left, bottom_right = st.columns([1.15, .85], gap="medium")
+with bottom_left:
+    st.markdown(
+        '<div class="section-card"><div class="section-kicker">05 / INFERENCE PIPELINE</div><div class="section-title" style="margin:5px 0 7px">How your file becomes a prediction</div>',
+        unsafe_allow_html=True,
+    )
+    for n, title, desc in [
+        ("1", "Upload and validate", "Read the user-provided I/Q file and verify I/Q channel structure and numeric values."),
+        ("2", "Select and normalize a window", "Choose 128 samples, then divide I and Q by that window’s maximum magnitude."),
+        ("3", "Arrange model tensor", "Convert the signal into the loaded model’s declared input layout."),
+        ("4", "Classify modulation", "Run the existing CNN and map output scores to the saved modulation class names."),
+    ]:
+        st.markdown(
+            f'<div class="step"><div class="step-num">{n}</div><div><div class="step-name">{title}</div><div class="step-desc">{desc}</div></div></div>',
+            unsafe_allow_html=True,
+        )
+    st.markdown("</div>", unsafe_allow_html=True)
+
+with bottom_right:
+    st.markdown(
+        '<div class="section-card"><div class="section-kicker">06 / RESULT SUMMARY</div><div class="section-title" style="margin:5px 0 12px">Classification result</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        f'<div class="result-card"><div class="result-label">Predicted modulation</div><div class="result-class">{prediction}</div><div class="result-sub">Model score: <b>{confidence * 100:.2f}%</b></div></div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(f'<div class="small-note" style="margin-top:10px">Processed at {result["timestamp"]} · Inference {inference_ms:.2f} ms</div></div>', unsafe_allow_html=True)
+
+with st.expander("System logs and technical details"):
+    st.write(f"**Model file:** `{os.path.relpath(model_path, ROOT)}`")
+    st.write(f"**Uploaded file:** `{result['filename']}`")
+    st.write(f"**Parsed format:** {result['file_description']}")
+    st.write(f"**Selected window start:** sample {result['window_start']}")
+    st.write(f"**Model input shape:** `{model.input_shape}`")
+    st.write(f"**Actual tensor sent to model:** `{result['model_input_shape']}`")
+    st.write(f"**Class label file:** `data/processed/modulation_classes.npy`")
+    st.write(f"**Normalization peak:** {result['scale']:.8g}")
+    st.write(f"**Plot sample rate:** {sample_rate_hz / 1e6:.4g} MHz (user-provided metadata)")
+    st.info(
+        "This mode classifies uploaded digital I/Q samples. It does not directly accept a radio-frequency "
+        "waveform, audio recording, or image. A live receiver still needs SDR capture integration. "
+        "Predictions are limited to the modulation classes represented by this trained model."
+    )
+
+st.markdown(
+    '<div style="text-align:center;color:#6f8792;font-size:11px;padding:10px 0 2px">AI-Based RF Spectrum Signal Identification System · Custom I/Q upload inference</div>',
+    unsafe_allow_html=True,
+)
